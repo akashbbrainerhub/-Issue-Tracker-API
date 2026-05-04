@@ -1,13 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from typing import List
+from typing import Literal, Optional
 from app.core.database import get_db
 from app.core.jwt_utils import get_current_user, get_current_admin, get_current_user_or_admin
-from app.model.issuse_model import Issue
 from app.schemas.issues import IssueCreate, IssueUpdate, IssueResponse, IssueListResponse, IssueStatusUpdate
 from app.service.issues import (
-    get_all_issues,
-    get_issues_by_user,
+    get_filtered_issues,
     get_issue_by_id,
     create_issue,
     update_issue,
@@ -21,17 +19,33 @@ router = APIRouter()
 
 @router.get("/", response_model=IssueListResponse)
 async def get_issues(
+    search: Optional[str] = Query(None, description="Search issues by title"),
+    priority: Optional[Literal["low", "medium", "high"]] = Query(None, description="Filter by priority"),
+    sort_by: Literal["title", "priority", "status", "created_at"] = Query("created_at"),
+    sort_order: Literal["asc", "desc"] = Query("desc"),
+    page: int = Query(1, ge=1),
+    size: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user = Depends(get_current_user_or_admin)
 ):
-    if current_user.role == "admin":
-        issues = get_all_issues(db)
-    else:
-        issues = get_issues_by_user(db, current_user.id)
+    user_id = None if current_user.role == "admin" else current_user.id
+    issues, total, pages = get_filtered_issues(
+        db=db,
+        user_id=user_id,
+        search=search,
+        priority=priority,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        page=page,
+        size=size,
+    )
 
     return IssueListResponse(
         issues=[IssueResponse.model_validate(issue) for issue in issues],
-        total=len(issues)
+        total=total,
+        page=page,
+        size=size,
+        pages=pages,
     )
 
 @router.get("/{issue_id}", response_model=IssueResponse)
@@ -46,10 +60,14 @@ async def get_issue(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Issue not found"
         )
-    if current_user.role != "admin" and issue.assigned_to != current_user.id:
+    if (
+        current_user.role != "admin"
+        and issue.assigned_to != current_user.id
+        and issue.created_by != current_user.id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You can only view issues assigned to you"
+            detail="You can only view issues created by you or assigned to you"
         )
 
     return IssueResponse.model_validate(issue)

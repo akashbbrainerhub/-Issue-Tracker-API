@@ -31,6 +31,9 @@ class IssueResponse(BaseModel):
 class IssueListResponse(BaseModel):
     issues: list[IssueResponse]
     total: int
+    page: int
+    size: int
+    pages: int
 
 class IssueStatusUpdate(BaseModel):
     status: str  # Only status can be updated by regular users
